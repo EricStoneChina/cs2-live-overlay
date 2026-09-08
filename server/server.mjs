@@ -159,6 +159,19 @@ function inferCurrentMap(maps) {
   return null;
 }
 
+// 判断一张图是否"仍在进行":双方比分都未达 MR12 决胜线(<13)即未结束。
+// scoreboard 无回合数据时,用它从 mapholder 里挑出进行中的图。
+function findLiveMap(maps) {
+  for (const x of maps || []) {
+    const ln = x?.left?.match(/(\d+)/)?.[1];
+    const rn = x?.right?.match(/(\d+)/)?.[1];
+    if (ln != null && rn != null && Number(ln) < 13 && Number(rn) < 13) {
+      return { name: x.name, score: [Number(ln), Number(rn)] };
+    }
+  }
+  return null;
+}
+
 let hltvBusy = false;
 async function hltvPoll() {
   if (hltvBusy) return;
@@ -209,15 +222,27 @@ function attachHltv(m) {
     // 进行中的地图以 scoreboard 回合为准(round 含回合数+地图名)。
     // round 为 null/无数字 → 处于场间或已结束,不标记进行中图,避免误闪烁上一图比分。
     const rp = parseRound(dt?.round);
-    const currentMap = rp?.map ?? null;
+    let currentMap = rp?.map ?? null;
     let score = null;
     if (currentMap) {
       const cm = (dt?.maps || []).find((x) => x.name === currentMap);
       const ln = cm?.left?.match(/(\d+)/)?.[1];
       const rn = cm?.right?.match(/(\d+)/)?.[1];
-      if (ln != null && rn != null) score = [Number(ln), Number(rn)];
-    } else if (dt?.ct != null && dt?.ct !== "") {
-      score = [Number(dt.ct), Number(dt.ts)];
+      if (ln != null && rn != null) {
+        score = [Number(ln), Number(rn)];
+      } else if (dt?.ct != null && dt?.ct !== "") {
+        // mapholder 无比分但 scoreboard 有实时回合 → 用 scoreboard(CT:T)
+        score = [Number(dt.ct), Number(dt.ts)];
+      }
+    } else {
+      // scoreboard 无回合数据 → 从 mapholder 推断进行中的图(比分未达决胜线)
+      const live = findLiveMap(dt?.maps);
+      if (live) {
+        currentMap = live.name;
+        score = live.score;
+      } else if (dt?.ct != null && dt?.ct !== "") {
+        score = [Number(dt.ct), Number(dt.ts)];
+      }
     }
     return {
       ...m,
