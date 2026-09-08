@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "CS2 Live Overlay",
+  "productName": "CS2 Live",
   "version": "0.1.0",
   "identifier": "com.cs2live.overlay",
   "build": {
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "overlay",
-        "title": "CS2 Live Overlay",
+        "title": "CS2 Live",
         "width": 360,
         "height": 250,
         "minWidth": 300,

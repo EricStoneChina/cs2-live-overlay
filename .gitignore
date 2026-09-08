@@ -17,3 +17,6 @@ __pycache__/
 # 移动端图标(纯 Windows 项目,不需要)
 app/src-tauri/icons/android/
 app/src-tauri/icons/ios/
+
+# HLTV 抓取模块依赖
+server/hltv/node_modules/

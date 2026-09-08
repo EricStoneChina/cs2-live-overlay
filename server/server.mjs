@@ -17,6 +17,7 @@ import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import config from "./config.mjs";
+import { scrapeHltvList, scrapeHltvMatches, normalizeName } from "./hltv/scraper.mjs";
 
 // 静态 UI 目录(悬浮窗前端),由同一进程一并提供,省一个常驻进程
 const UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../app/ui");
@@ -93,6 +94,8 @@ const state = {
   upcoming: [],
   updatedAt: null,
   lastError: null,
+  // HLTV 小分增强:详情按 href 索引,供 running 比赛合并
+  hltv: { details: {}, updatedAt: null, error: null },
 };
 
 async function poll() {
@@ -125,6 +128,96 @@ async function poll() {
     state.lastError = String(err.message || err);
     console.error(`[poll] ${state.lastError}`);
   }
+}
+
+// ---------------- HLTV 小分增强 ----------------
+
+// 队伍名匹配:pandascore 队伍 vs hltv 队伍(归一化后精确或包含)
+function teamPairMatch(pTeams, hTeams) {
+  if (pTeams.length < 2 || hTeams.length < 2) return false;
+  const eq = (a, b) => a === b;
+  const sub = (a, b) => a && b && a.length >= 5 && b.length >= 5 && (a.includes(b) || b.includes(a));
+  const ok = (x, y) => eq(x, y) || sub(x, y);
+  return (
+    (ok(pTeams[0], hTeams[0]) && ok(pTeams[1], hTeams[1])) ||
+    (ok(pTeams[0], hTeams[1]) && ok(pTeams[1], hTeams[0]))
+  );
+}
+
+// 解析 "17 - Inferno" → { round: 17, map: "Inferno" }
+function parseRound(roundText) {
+  if (!roundText) return null;
+  const m = roundText.match(/(\d+)\s*-\s*(.+)$/);
+  return m ? { round: Number(m[1]), map: m[2].trim() } : null;
+}
+
+// 从地图列表推断进行中的地图(比分含数字 = 进行中)
+function inferCurrentMap(maps) {
+  const hasNum = (s) => /\d/.test(s || "");
+  for (const x of maps || []) if (hasNum(x.left) && hasNum(x.right)) return x.name;
+  return null;
+}
+
+let hltvBusy = false;
+async function hltvPoll() {
+  if (hltvBusy) return;
+  // 没有进行中的 T1 比赛就不抓,零开销
+  if (!state.running.length) {
+    state.hltv = { details: {}, updatedAt: null, error: null };
+    return;
+  }
+  hltvBusy = true;
+  try {
+    const list = await scrapeHltvList();
+    const wanted = [];
+    for (const m of state.running) {
+      const pTeams = m.teams.map((t) => normalizeName(t.name));
+      const hit = list.find((l) => teamPairMatch(pTeams, (l.names || []).map(normalizeName)));
+      if (hit) wanted.push(hit);
+    }
+    const hrefs = [...new Set(wanted.map((w) => w.href))];
+    let details = [];
+    if (hrefs.length) details = await scrapeHltvMatches(hrefs);
+    const byHref = {};
+    for (const d of details) {
+      if (!d.detail) continue;
+      // title 解析队伍失败时,回退到列表页的队伍名(更稳定)
+      if (!d.teams || !d.teams.length) {
+        const hit = wanted.find((w) => w.href === d.href);
+        if (hit && hit.names && hit.names.length) d.teams = hit.names.slice(0, 2);
+      }
+      byHref[d.href] = d;
+    }
+    state.hltv = { details: byHref, updatedAt: new Date().toISOString(), error: null };
+    console.log(`[hltv] live=${list.length} 匹配=${hrefs.length} 有比分=${details.filter((d) => d.detail).length}`);
+  } catch (e) {
+    state.hltv.error = String(e.message || e);
+    console.error(`[hltv] ${state.hltv.error}`);
+  } finally {
+    hltvBusy = false;
+  }
+}
+
+// 把 HLTV 小分合并进某场 running 比赛(未匹配则原样返回)
+function attachHltv(m) {
+  const pTeams = m.teams.map((t) => normalizeName(t.name));
+  for (const d of Object.values(state.hltv.details)) {
+    const hTeams = (d.teams || []).map(normalizeName);
+    if (!teamPairMatch(pTeams, hTeams)) continue;
+    const dt = d.detail;
+    const rp = parseRound(dt?.round);
+    return {
+      ...m,
+      hltv: {
+        currentMap: rp?.map ?? inferCurrentMap(dt?.maps),
+        round: rp?.round ?? null,
+        score: dt?.ct != null ? [Number(dt.ct), Number(dt.ts)] : null,
+        maps: (dt?.maps || []).map((x) => ({ name: x.name, left: x.left, right: x.right })),
+        updatedAt: state.hltv.updatedAt,
+      },
+    };
+  }
+  return m;
 }
 
 // ---------------- HTTP 服务 ----------------
@@ -163,8 +256,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/api/overview") {
     json(res, 200, {
       updatedAt: state.updatedAt,
-      running: state.running,
+      running: state.running.map(attachHltv),
       upcoming: state.upcoming,
+      hltvUpdatedAt: state.hltv.updatedAt,
+      hltvError: state.hltv.error,
       lastError: state.lastError,
     });
   } else if (url.pathname === "/api/health") {
@@ -182,3 +277,6 @@ server.listen(config.port, () => {
 
 poll();
 setInterval(poll, config.pollIntervalMs);
+
+hltvPoll();
+setInterval(hltvPoll, config.hltvIntervalMs);

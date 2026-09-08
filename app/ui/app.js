@@ -44,14 +44,47 @@ function teamHtml(t) {
   return `${img}<span class="tname ${cls}">${escapeHtml(t.name)}</span>`;
 }
 
+// 用 HLTV 小分渲染地图条(真实地图名 + 回合比分)
+function mapsFromHltv(maps, currentMap) {
+  return maps
+    .map((x) => {
+      const ln = x.left?.match(/(\d+)/)?.[1];
+      const rn = x.right?.match(/(\d+)/)?.[1];
+      const has = ln != null && rn != null;
+      const live = has && x.name === currentMap;
+      if (live) return `<div class="mapchip live">${escapeHtml(x.name)} ${ln}:${rn}</div>`;
+      if (has) return `<div class="mapchip win">${escapeHtml(x.name)} ${ln}:${rn}</div>`;
+      return `<div class="mapchip">${escapeHtml(x.name)}</div>`;
+    })
+    .join("");
+}
+
+// 当前地图的回合比分(从地图列表提取,比记分板稳定)
+function currentMapScore(hltv) {
+  if (!hltv) return null;
+  const cm = (hltv.maps || []).find((x) => x.name === hltv.currentMap);
+  const ln = cm?.left?.match(/(\d+)/)?.[1];
+  const rn = cm?.right?.match(/(\d+)/)?.[1];
+  return ln != null && rn != null ? [ln, rn] : null;
+}
+
 function matchCard(m) {
   const [a, b] = m.teams;
+  const hltv = m.hltv;
+  const liveScore = currentMapScore(hltv) ?? (hltv?.score?.length ? hltv.score : null);
+  // 小分行:当前地图 + 实时回合比分
+  const liveScoreHtml = liveScore
+    ? `<div class="live-score">${hltv.currentMap ? `<span class="map">🔥 ${escapeHtml(hltv.currentMap)}</span>` : "当前地图"} <b>${liveScore[0]}</b> : <b>${liveScore[1]}</b>${hltv.round ? `<span class="r">R${hltv.round}</span>` : ""}</div>`
+    : "";
+  const mapsHtml = hltv?.maps?.length
+    ? mapsFromHltv(hltv.maps, hltv.currentMap)
+    : m.maps.map(mapHtml).join("");
   return `
   <div class="match">
     <div class="match-head">
       <span class="evt">${escapeHtml(m.league)} / ${escapeHtml(m.tournament)}</span>
       <span class="badge">★ T1</span>
-      <span class="map-progress">${m.format || ""}${m.liveSupported ? "" : " · 进程"}</span>
+      <span class="map-progress">${m.format || ""}${hltv?.score ? "" : " · 无小分"}</span>
     </div>
     <div class="scoreboard">
       <div class="team">${teamHtml(a)}</div>
@@ -62,7 +95,8 @@ function matchCard(m) {
       </div>
       <div class="team right">${teamHtml(b)}</div>
     </div>
-    <div class="maps">${m.maps.map(mapHtml).join("")}</div>
+    ${liveScoreHtml}
+    <div class="maps">${mapsHtml}</div>
   </div>`;
 }
 
