@@ -15,7 +15,7 @@ const settings = {
 
 const $ = (s) => document.querySelector(s);
 const view = $("#view");
-const win = () => window.__TAURI__?.window.getCurrentWindow();
+const win = () => window.__TAURI__?.window?.getCurrentWindow?.();
 
 // ---------- 工具 ----------
 function escapeHtml(s) {
@@ -190,7 +190,7 @@ function bindSettings() {
     settings.opacity = v;
     val.textContent = v + "%";
     localStorage.setItem("cs2l-opacity", v);
-    win()?.setOpacity(v / 100);
+    applyOpacity(v);
   };
   slider.addEventListener("input", apply);
   apply(); // 进入设置面板即应用当前值
@@ -241,12 +241,24 @@ document.querySelectorAll(".tab").forEach((btn) => {
 });
 
 // ---------- 窗口控制(拖拽 / 最小化 / 关闭) ----------
+// 安全调用 Tauri 窗口 API:任何同步异常或 Promise 拒绝都吞掉,绝不阻断主循环
+function safeWin(fn) {
+  try {
+    const w = win();
+    if (!w) return undefined;
+    Promise.resolve(fn(w)).catch((e) => console.error("window API error:", e));
+  } catch (e) {
+    console.error("window API error:", e);
+  }
+  return undefined;
+}
+
 document.querySelector(".bar")?.addEventListener("mousedown", (e) => {
   if (e.button !== 0 || e.target.closest("button")) return;
-  win()?.startDragging();
+  safeWin((w) => w.startDragging());
 });
-document.querySelector("#btnMin")?.addEventListener("click", () => win()?.minimize());
-document.querySelector("#btnClose")?.addEventListener("click", () => win()?.close());
+document.querySelector("#btnMin")?.addEventListener("click", () => safeWin((w) => w.minimize()));
+document.querySelector("#btnClose")?.addEventListener("click", () => safeWin((w) => w.close()));
 
 // 窗口变窄 → 切换队伍名缩写模式
 window.addEventListener("resize", () => {
@@ -257,7 +269,14 @@ window.addEventListener("resize", () => {
   }
 });
 
+// ---------- 透明度 ----------
+// 通过 CSS 变量控制悬浮窗内容背景透明度(纯前端实现,不依赖 Tauri 窗口 API)
+function applyOpacity(v) {
+  document.documentElement.style.setProperty("--card-alpha", (v / 100).toFixed(2));
+}
+
 // ---------- 启动 ----------
-win()?.setOpacity(settings.opacity / 100);
+// 必须先跑 refresh(哪怕 Tauri API 报错也不影响数据加载)
 refresh();
 setInterval(refresh, POLL_MS);
+applyOpacity(settings.opacity);

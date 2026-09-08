@@ -21,7 +21,8 @@ html, body {
 }
 
 .card {
-  background: var(--bg);
+  /* 不透明度由前端 --card-alpha 控制(0~1),设置面板可调 */
+  background: rgba(12, 16, 24, var(--card-alpha, 0.92));
   border: 1px solid var(--border);
   border-radius: 14px;
   height: 100vh;
