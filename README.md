@@ -52,20 +52,37 @@ cs2-live-overlay/
 └── tools/smoke_ui.mjs            # UI 渲染冒烟测试
 ```
 
-## 运行
+## 前置条件
+
+- **Node.js 18+**(数据服务;内置 fetch)
+- **Rust + MSVC Build Tools**(仅构建悬浮窗时需要;纯看 UI 可只用 Node)
+- **PandaScore 免费 API token**([注册](https://app.pandascore.co/signup),dashboard 复制)
+- **Playwright Chromium**(HLTV 小分抓取用;首次安装约 150MB)
+
+## 安装与运行
 
 ```bash
-# 1. 启动数据服务(需先启动;端口 17873)
-node server/server.mjs
+# 1. 配置 token:复制模板并填入你的 PandaScore token
+cp server/config.example.mjs server/config.mjs
+#   编辑 server/config.mjs,把 token 改成你的
 
-# 2. 开发模式启动悬浮窗(自动加载 http://localhost:17873)
-cd app && npx tauri dev
+# 2. 安装 HLTV 抓取依赖并下载 Chromium
+cd server/hltv && npm install
+npx playwright install chromium   # 可设 PLAYWRIGHT_BROWSERS_PATH 指定安装位置
 
-# 3. (可选)打包
-cd app && npx tauri build
+# 3. 启动数据服务(端口 17873;含静态 UI 托管)
+cd ../.. && node server/server.mjs
+
+# 4. 启动悬浮窗(开发模式,自动加载 http://localhost:17873)
+cd app && npm install && npx tauri dev
 ```
 
-浏览器预览(无 Tauri 时):直接访问 `http://localhost:17873` 即可看到悬浮窗 UI。
+- **仅预览 UI(不装 Rust)**:启动数据服务后,浏览器访问 `http://localhost:17873` 即可看到悬浮窗界面。
+- **HLTV 小分**:数据服务每 60s 用 Playwright 抓一次 HLTV;无进行中 T1 比赛时不启动浏览器,零额外开销。
+- `server/hltv/probe*.mjs` 为开发调试探针,运行功能不依赖它们。
+
+> 注:`app/src-tauri/src/lib.rs` 的自启动钩子当前硬编码了本机数据服务路径
+> (`D:/GitHub/cs2-live-overlay/server/server.mjs`),换机器需同步修改。
 
 ## 环境搭建记录(2026-09-08)
 

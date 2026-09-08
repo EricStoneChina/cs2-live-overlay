@@ -20,6 +20,7 @@ const mockEl = {
 globalThis.document = {
   querySelector: () => mockEl,
   querySelectorAll: () => [],
+  documentElement: { style: { setProperty: () => {} } },
 };
 globalThis.window = { innerWidth: 360, addEventListener: () => {}, __TAURI__: undefined };
 globalThis.localStorage = { getItem: () => null, setItem: () => {} };
@@ -35,8 +36,8 @@ console.log("=== 渲染输出(前 1800 字符)===");
 console.log(html.slice(0, 1800));
 console.log("=== 冒烟断言 ===");
 const checks = [
-  ["有 '比赛' 相关结构", /match|sched-row|stream-row|empty/.test(html)],
-  ["包含球队名", /BIG|vs|Astralis|G2|TYLOO/.test(html)],
+  ["有 '比赛' 相关结构", /class="match"|sched-row|empty/.test(html)],
+  ["渲染了队伍名(span.tname)", /class="tname/.test(html)],
   ["包含系列比分数字", /\b[0-9]\b/.test(html)],
   ["包含地图 chip", /mapchip/.test(html)],
   ["包含 T1 徽章", /★ T1/.test(html)],

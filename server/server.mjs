@@ -9,8 +9,8 @@
 //   GET /api/overview  → { updatedAt, running: [], upcoming: [] }
 //   GET /api/health    → { ok, updatedAt, error? }
 //
-// 运行: node server.mjs  (或 bun server.mjs)
-// 注意: 免费层拿不到地图内回合比分(如 13:7),只能提供"第几图 + 状态 + 系列比分"
+// 运行: node server.mjs  (需 config.mjs,参考 config.example.mjs)
+// 小分(回合比分 13:7)由 HLTV 抓取增强提供,见 ./hltv/scraper.mjs
 
 import http from "node:http";
 import { readFileSync, existsSync } from "node:fs";
@@ -57,8 +57,9 @@ function normalizeMatch(m) {
     acronym: o.opponent?.acronym ?? null,
     logo: o.opponent?.image_url ?? null,
   }));
-  const results = m.results || [];
-  const seriesScore = [results[0]?.score ?? null, results[1]?.score ?? null];
+  // 系列比分按 team_id 对齐到 opponents 顺序(不依赖 results 数组顺序,避免左右显示反)
+  const scoreById = new Map((m.results || []).map((r) => [r.team_id, r.score]));
+  const seriesScore = opps.map((o) => (scoreById.has(o.opponent?.id) ? scoreById.get(o.opponent.id) : null));
   const maps = (m.games || []).map((g) => ({
     position: g.position,
     status: g.status, // not_started | running | finished
@@ -150,13 +151,6 @@ function parseRound(roundText) {
   if (!roundText) return null;
   const m = roundText.match(/(\d+)\s*-\s*(.+)$/);
   return m ? { round: Number(m[1]), map: m[2].trim() } : null;
-}
-
-// 从地图列表推断进行中的地图(比分含数字 = 进行中)
-function inferCurrentMap(maps) {
-  const hasNum = (s) => /\d/.test(s || "");
-  for (const x of maps || []) if (hasNum(x.left) && hasNum(x.right)) return x.name;
-  return null;
 }
 
 // 判断一张图是否"仍在进行":双方比分都未达 MR12 决胜线(<13)即未结束。
