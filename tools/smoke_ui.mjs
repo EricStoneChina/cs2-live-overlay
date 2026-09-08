@@ -21,6 +21,8 @@ globalThis.document = {
   querySelector: () => mockEl,
   querySelectorAll: () => [],
 };
+globalThis.window = { innerWidth: 360, addEventListener: () => {}, __TAURI__: undefined };
+globalThis.localStorage = { getItem: () => null, setItem: () => {} };
 globalThis.fetch = async () => ({ ok: true, json: async () => data });
 globalThis.setInterval = () => 0;
 

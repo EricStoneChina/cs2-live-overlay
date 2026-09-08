@@ -1,14 +1,21 @@
 // CS2 Live Overlay — 前端逻辑
-// 每 30s 拉取本地数据服务 /api/overview,渲染三个可切换面板
+// 每 30s 拉取本地数据服务 /api/overview,渲染四个可切换面板(比赛/赛程/设置)
 
 const API = "http://localhost:17873/api/overview";
 const POLL_MS = 30_000;
 
 const state = { running: [], upcoming: [], updatedAt: null, lastError: null };
 let currentView = "live";
+// 窄窗口时用队伍缩写(PANDA 官方 acronym 字段,如 PARIVISION→PRV、GamerLegion→GL)
+let narrowMode = window.innerWidth < 340;
+// 设置(持久化到 localStorage)
+const settings = {
+  opacity: Number(localStorage.getItem("cs2l-opacity") || 92),
+};
 
 const $ = (s) => document.querySelector(s);
 const view = $("#view");
+const win = () => window.__TAURI__?.window.getCurrentWindow();
 
 // ---------- 工具 ----------
 function escapeHtml(s) {
@@ -24,10 +31,16 @@ function fmtTime(iso) {
   });
 }
 
-const CN_NUM = "一二三四五六";
+const CN_NUM = "一二三四五";
 
 function empty(emoji, text) {
   return `<div class="empty"><div class="big">${emoji}</div>${escapeHtml(text)}</div>`;
+}
+
+// BO 决胜所需胜场:Bo3→2,Bo5→3
+function seriesNeeded(format) {
+  const n = parseInt(String(format).replace(/\D/g, ""), 10);
+  return n ? Math.ceil(n / 2) : 2;
 }
 
 // ---------- 渲染:主比赛 ----------
@@ -39,9 +52,11 @@ function mapHtml(m, idx) {
 }
 
 function teamHtml(t) {
+  const useShort = narrowMode && t.acronym;
+  const label = useShort ? t.acronym : t.name || "待定";
   const img = t.logo ? `<img src="${escapeHtml(t.logo)}" alt="" />` : "";
   const cls = t.logo ? "" : "missing";
-  return `${img}<span class="tname ${cls}">${escapeHtml(t.name)}</span>`;
+  return `${img}<span class="tname ${cls}" title="${escapeHtml(t.name)}">${escapeHtml(label)}</span>`;
 }
 
 // 用 HLTV 小分渲染地图条(真实地图名 + 回合比分)
@@ -51,7 +66,7 @@ function mapsFromHltv(maps, currentMap) {
       const ln = x.left?.match(/(\d+)/)?.[1];
       const rn = x.right?.match(/(\d+)/)?.[1];
       const has = ln != null && rn != null;
-      const live = has && x.name === currentMap;
+      const live = has && x.name === currentMap; // 只在真正进行中的图高亮
       if (live) return `<div class="mapchip live">${escapeHtml(x.name)} ${ln}:${rn}</div>`;
       if (has) return `<div class="mapchip win">${escapeHtml(x.name)} ${ln}:${rn}</div>`;
       return `<div class="mapchip">${escapeHtml(x.name)}</div>`;
@@ -59,32 +74,55 @@ function mapsFromHltv(maps, currentMap) {
     .join("");
 }
 
-// 当前地图的回合比分(从地图列表提取,比记分板稳定)
-function currentMapScore(hltv) {
-  if (!hltv) return null;
-  const cm = (hltv.maps || []).find((x) => x.name === hltv.currentMap);
-  const ln = cm?.left?.match(/(\d+)/)?.[1];
-  const rn = cm?.right?.match(/(\d+)/)?.[1];
-  return ln != null && rn != null ? [ln, rn] : null;
+// 已打完的地图数(有比分的地图)
+function finishedMaps(maps) {
+  return (maps || []).filter((x) => /\d/.test(x.left || "") && /\d/.test(x.right || "")).length;
+}
+// 下一张未开始的地图名
+function nextMapName(maps) {
+  const m = (maps || []).find((x) => !/\d/.test(x.left || "") || !/\d/.test(x.right || ""));
+  return m?.name || null;
 }
 
 function matchCard(m) {
   const [a, b] = m.teams;
   const hltv = m.hltv;
-  const liveScore = currentMapScore(hltv) ?? (hltv?.score?.length ? hltv.score : null);
-  // 小分行:当前地图 + 实时回合比分
-  const liveScoreHtml = liveScore
-    ? `<div class="live-score">${hltv.currentMap ? `<span class="map">🔥 ${escapeHtml(hltv.currentMap)}</span>` : "当前地图"} <b>${liveScore[0]}</b> : <b>${liveScore[1]}</b>${hltv.round ? `<span class="r">R${hltv.round}</span>` : ""}</div>`
-    : "";
+
+  // 小分行:进行中 / 场间 / 已结束 三态
+  let statusHtml = "";
+  if (hltv) {
+    if (hltv.currentMap && hltv.score) {
+      statusHtml = `<div class="live-score">
+        <span class="map">🔥 ${escapeHtml(hltv.currentMap)}</span>
+        <b>${hltv.score[0]}</b> : <b>${hltv.score[1]}</b>${hltv.round ? `<span class="r">R${hltv.round}</span>` : ""}
+      </div>`;
+    } else if (finishedMaps(hltv.maps) >= seriesNeeded(m.format)) {
+      statusHtml = `<div class="live-score done">🏁 比赛结束</div>`;
+    } else {
+      // 图间/刚开局:尽量定位到具体是第几图(用 Panda 的进行中位置)
+      const pRunning = (m.maps || []).find((x) => x.status === "running");
+      const pos = pRunning?.position;
+      let label;
+      if (pos && hltv.maps?.length >= pos && hltv.maps[pos - 1]?.name) {
+        label = `第${CN_NUM[pos - 1] ?? pos}图 ${hltv.maps[pos - 1].name}`;
+      } else {
+        const next = nextMapName(hltv.maps);
+        label = next ? `下一图 ${next}` : pos ? `第${CN_NUM[pos - 1] ?? pos}图` : "图间休息";
+      }
+      statusHtml = `<div class="live-score between">🔁 ${escapeHtml(label)} 准备中</div>`;
+    }
+  }
+
   const mapsHtml = hltv?.maps?.length
     ? mapsFromHltv(hltv.maps, hltv.currentMap)
     : m.maps.map(mapHtml).join("");
+
   return `
   <div class="match">
     <div class="match-head">
       <span class="evt">${escapeHtml(m.league)} / ${escapeHtml(m.tournament)}</span>
       <span class="badge">★ T1</span>
-      <span class="map-progress">${m.format || ""}${hltv?.score ? "" : " · 无小分"}</span>
+      <span class="map-progress">${m.format || ""}</span>
     </div>
     <div class="scoreboard">
       <div class="team">${teamHtml(a)}</div>
@@ -95,7 +133,7 @@ function matchCard(m) {
       </div>
       <div class="team right">${teamHtml(b)}</div>
     </div>
-    ${liveScoreHtml}
+    ${statusHtml}
     <div class="maps">${mapsHtml}</div>
   </div>`;
 }
@@ -103,10 +141,9 @@ function matchCard(m) {
 function renderLive() {
   const running = state.running;
   if (!running.length) {
-    // 无进行中比赛时,给一条下一场预告
     const next = state.upcoming[0];
     const hint = next
-      ? `<br/><span style="font-size:11px;color:var(--muted)">下一场 ${fmtTime(next.beginAt)} ${escapeHtml(next.teams.map((t) => t.name).join(" vs "))}</span>`
+      ? `<br/><span style="font-size:11px;color:var(--muted)">下一场 ${fmtTime(next.beginAt)} ${escapeHtml(next.teams.map((t) => t.name || "待定").join(" vs "))}</span>`
       : "";
     return empty("🎮", "当前无进行中 T1 比赛") + hint;
   }
@@ -118,43 +155,55 @@ function renderSchedule() {
   const list = state.upcoming;
   if (!list.length) return empty("📅", "近期没有 T1 赛程");
   return list
-    .map(
-      (m) => `
-    <div class="sched-row">
-      <span class="time">${fmtTime(m.beginAt)}</span>
-      <span class="teams">${escapeHtml(m.teams.map((t) => t.name).join("  vs  "))}</span>
-      <span class="fmt">${m.format || ""}</span>
-      <span class="evt">${escapeHtml(m.league)}</span>
-    </div>`
-    )
+    .map((m) => {
+      const names = m.teams.map((t) => t.name || "待定"); // 对手未定显示"待定"
+      return `
+      <div class="sched-row">
+        <span class="time">${fmtTime(m.beginAt)}</span>
+        <span class="teams">${escapeHtml(names.join("  vs  "))}</span>
+        <span class="fmt">${m.format || ""}</span>
+        <span class="evt">${escapeHtml(m.league)}</span>
+      </div>`;
+    })
     .join("");
 }
 
-// ---------- 渲染:直播 ----------
-function renderStreams() {
-  const rows = [];
-  for (const m of state.running)
-    for (const s of m.streams) rows.push({ m, s, live: true });
-  for (const m of state.upcoming)
-    for (const s of m.streams) rows.push({ m, s, live: false });
-  if (!rows.length) return empty("📺", "暂无直播流");
-  return rows
-    .map(
-      (r) => `
-    <div class="stream-row">
-      <span class="live-tag" style="background:${r.live ? "var(--red)" : "#555d6b"}">${r.live ? "LIVE" : "待播"}</span>
-      <span class="s-name">${escapeHtml(r.m.teams.map((t) => t.name).join(" vs "))}</span>
-      <a href="${escapeHtml(r.s.url)}" target="_blank" rel="noopener">打开 ▶</a>
-    </div>`
-    )
-    .join("");
+// ---------- 渲染:设置 ----------
+function renderSettings() {
+  return `
+  <div class="set-item">
+    <label>窗口不透明度</label>
+    <div class="set-row">
+      <input type="range" id="opacity" min="40" max="100" value="${settings.opacity}" />
+      <span id="opacityVal" class="set-val">${settings.opacity}%</span>
+    </div>
+    <div class="set-note">40% 很透 → 100% 完全不透明</div>
+  </div>`;
+}
+
+function bindSettings() {
+  const slider = $("#opacity");
+  const val = $("#opacityVal");
+  if (!slider) return;
+  const apply = () => {
+    const v = Number(slider.value);
+    settings.opacity = v;
+    val.textContent = v + "%";
+    localStorage.setItem("cs2l-opacity", v);
+    win()?.setOpacity(v / 100);
+  };
+  slider.addEventListener("input", apply);
+  apply(); // 进入设置面板即应用当前值
 }
 
 // ---------- 主渲染 ----------
 function render() {
   if (currentView === "live") view.innerHTML = renderLive();
   else if (currentView === "schedule") view.innerHTML = renderSchedule();
-  else view.innerHTML = renderStreams();
+  else {
+    view.innerHTML = renderSettings();
+    bindSettings();
+  }
 }
 
 // ---------- 状态与轮询 ----------
@@ -192,7 +241,6 @@ document.querySelectorAll(".tab").forEach((btn) => {
 });
 
 // ---------- 窗口控制(拖拽 / 最小化 / 关闭) ----------
-const win = () => window.__TAURI__?.window.getCurrentWindow();
 document.querySelector(".bar")?.addEventListener("mousedown", (e) => {
   if (e.button !== 0 || e.target.closest("button")) return;
   win()?.startDragging();
@@ -200,6 +248,16 @@ document.querySelector(".bar")?.addEventListener("mousedown", (e) => {
 document.querySelector("#btnMin")?.addEventListener("click", () => win()?.minimize());
 document.querySelector("#btnClose")?.addEventListener("click", () => win()?.close());
 
+// 窗口变窄 → 切换队伍名缩写模式
+window.addEventListener("resize", () => {
+  const nowNarrow = window.innerWidth < 340;
+  if (nowNarrow !== narrowMode) {
+    narrowMode = nowNarrow;
+    render();
+  }
+});
+
 // ---------- 启动 ----------
+win()?.setOpacity(settings.opacity / 100);
 refresh();
 setInterval(refresh, POLL_MS);

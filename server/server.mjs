@@ -54,6 +54,7 @@ function normalizeMatch(m) {
   const teams = opps.map((o) => ({
     id: o.opponent?.id ?? null,
     name: o.opponent?.name ?? "?",
+    acronym: o.opponent?.acronym ?? null,
     logo: o.opponent?.image_url ?? null,
   }));
   const results = m.results || [];
@@ -205,13 +206,25 @@ function attachHltv(m) {
     const hTeams = (d.teams || []).map(normalizeName);
     if (!teamPairMatch(pTeams, hTeams)) continue;
     const dt = d.detail;
+    // 进行中的地图以 scoreboard 回合为准(round 含回合数+地图名)。
+    // round 为 null/无数字 → 处于场间或已结束,不标记进行中图,避免误闪烁上一图比分。
     const rp = parseRound(dt?.round);
+    const currentMap = rp?.map ?? null;
+    let score = null;
+    if (currentMap) {
+      const cm = (dt?.maps || []).find((x) => x.name === currentMap);
+      const ln = cm?.left?.match(/(\d+)/)?.[1];
+      const rn = cm?.right?.match(/(\d+)/)?.[1];
+      if (ln != null && rn != null) score = [Number(ln), Number(rn)];
+    } else if (dt?.ct != null && dt?.ct !== "") {
+      score = [Number(dt.ct), Number(dt.ts)];
+    }
     return {
       ...m,
       hltv: {
-        currentMap: rp?.map ?? inferCurrentMap(dt?.maps),
+        currentMap,
         round: rp?.round ?? null,
-        score: dt?.ct != null ? [Number(dt.ct), Number(dt.ts)] : null,
+        score,
         maps: (dt?.maps || []).map((x) => ({ name: x.name, left: x.left, right: x.right })),
         updatedAt: state.hltv.updatedAt,
       },
