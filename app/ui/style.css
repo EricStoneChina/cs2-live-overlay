@@ -147,6 +147,10 @@ html, body {
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.55; } }
 
 /* ---------- 赛程列表 ---------- */
+.sched-label {
+  padding: 10px 6px 6px; font-size: 11px; color: var(--accent);
+  font-weight: 700; border-bottom: 1px solid var(--border); margin-top: 8px;
+}
 .sched-row {
   display: flex; align-items: center; gap: 8px;
   padding: 8px 6px; font-size: 12px;

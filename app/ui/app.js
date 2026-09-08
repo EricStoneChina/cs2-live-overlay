@@ -151,21 +151,45 @@ function renderLive() {
 }
 
 // ---------- 渲染:赛程 ----------
+// 日期标签:今天/明天/月日+周几
+function dayLabel(iso) {
+  const d = new Date(iso);
+  const today = new Date();
+  const sd = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - sd) / 86400000);
+  if (diff === 0) return "今天";
+  if (diff === 1) return "明天";
+  return `${d.getMonth() + 1}月${d.getDate()}日 周${"日一二三四五六"[d.getDay()]}`;
+}
+
+function schedRow(m) {
+  // 补足到 2 队,缺失的对手显示 TBD
+  const names = [0, 1].map((i) => m.teams[i]?.name || "TBD");
+  return `
+  <div class="sched-row">
+    <span class="time">${fmtTime(m.beginAt)}</span>
+    <span class="teams">${escapeHtml(names.join("  vs  "))}</span>
+    <span class="fmt">${m.format || ""}</span>
+    <span class="evt">${escapeHtml(m.league)}</span>
+  </div>`;
+}
+
 function renderSchedule() {
   const list = state.upcoming;
   if (!list.length) return empty("📅", "近期没有 T1 赛程");
-  return list
-    .map((m) => {
-      const names = m.teams.map((t) => t.name || "待定"); // 对手未定显示"待定"
-      return `
-      <div class="sched-row">
-        <span class="time">${fmtTime(m.beginAt)}</span>
-        <span class="teams">${escapeHtml(names.join("  vs  "))}</span>
-        <span class="fmt">${m.format || ""}</span>
-        <span class="evt">${escapeHtml(m.league)}</span>
-      </div>`;
-    })
-    .join("");
+  // 按日期分组,今天/明天等用分割线隔开(避免跨天时间看起来"回退")
+  const groups = new Map();
+  for (const m of list) {
+    const key = m.beginAt ? m.beginAt.slice(0, 10) : "未知";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(m);
+  }
+  let html = "";
+  for (const items of groups.values()) {
+    const label = items[0]?.beginAt ? dayLabel(items[0].beginAt) : "未知";
+    html += `<div class="sched-group"><div class="sched-label">${escapeHtml(label)}</div>${items.map(schedRow).join("")}</div>`;
+  }
+  return html;
 }
 
 // ---------- 渲染:设置 ----------
@@ -178,22 +202,43 @@ function renderSettings() {
       <span id="opacityVal" class="set-val">${settings.opacity}%</span>
     </div>
     <div class="set-note">40% 很透 → 100% 完全不透明</div>
+  </div>
+  <div class="set-item">
+    <label class="set-row">
+      <input type="checkbox" id="autostart" />
+      <span>开机自启动</span>
+    </label>
+    <div class="set-note">随系统启动自动运行悬浮窗与数据服务</div>
   </div>`;
 }
 
 function bindSettings() {
   const slider = $("#opacity");
   const val = $("#opacityVal");
-  if (!slider) return;
-  const apply = () => {
-    const v = Number(slider.value);
-    settings.opacity = v;
-    val.textContent = v + "%";
-    localStorage.setItem("cs2l-opacity", v);
-    applyOpacity(v);
-  };
-  slider.addEventListener("input", apply);
-  apply(); // 进入设置面板即应用当前值
+  if (slider) {
+    const apply = () => {
+      const v = Number(slider.value);
+      settings.opacity = v;
+      val.textContent = v + "%";
+      localStorage.setItem("cs2l-opacity", v);
+      applyOpacity(v);
+    };
+    slider.addEventListener("input", apply);
+    apply();
+  }
+  // 开机自启动开关
+  const auto = $("#autostart");
+  if (auto) {
+    window.__TAURI__?.core
+      ?.invoke("get_autostart")
+      .then((v) => (auto.checked = !!v))
+      .catch(() => {});
+    auto.addEventListener("change", () => {
+      window.__TAURI__?.core
+        ?.invoke(auto.checked ? "enable_autostart" : "disable_autostart")
+        .catch((e) => console.error("autostart:", e));
+    });
+  }
 }
 
 // ---------- 主渲染 ----------
