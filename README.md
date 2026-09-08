@@ -84,12 +84,22 @@ cd app && npx tauri build
 - ✅ 免费 token 可访问 `/csgo/matches/running`,请求 ~900ms
 - ✅ 返回:两队、系列比分、地图进程(第几图/进行中/胜者)、赛事名、`tier`、直播流
 - ✅ `tier` 字段可直接过滤 T1(**S**=Major/IEM/BLAST,**A**=ESL Pro League/RMR)
-- ⚠️ **地图内回合比分(如 13:7)不可用**(免费层 `live_supported=false` 的比赛无回合数据)
+- ⚠️ 免费层**不提供**地图内回合比分 → 已通过 **HLTV 抓取增强**补齐(见下)
 - ⚠️ 数据非秒级,轮询间隔 ≥ 30s
+
+## HLTV 实时小分增强(已实现)
+
+PandaScore 免费层拿不到回合级小分(13:7 这种),所以数据服务额外用 **Playwright 真实浏览器**抓取 HLTV(绕过 Cloudflare),提供:
+
+- 当前地图名 + 实时回合比分(如 `Inferno 11:13 R24`)
+- 每张图的回合比分(地图条显示真实地图名 + 分数)
+- 仅在有进行中 T1 比赛时抓取;每次抓取临时启动浏览器、结束后关闭,**不常驻占用内存**
+- 抓取间隔 60s(`server/config.mjs` → `hltvIntervalMs`)
+- 环境要求:`PLAYWRIGHT_BROWSERS_PATH` 指向已装 Chromium 的目录(本机为 `D:\Downloads\ms-playwright`)
 
 ## 已知限制与后续路线
 
-1. **回合级比分**:当前显示系列比分 + 地图进程,无地图内回合数。后期可叠加 HLTV 爬虫或付费 Live API(WebSocket)。
-2. **点击穿透**:当前悬浮窗可拖拽但会挡住下方;需要时开启 `set_ignore_cursor_events` 穿透模式。
-3. **开机自启/托盘**:后续加 Tauri autostart 插件 + 托盘菜单。
-4. **token 安全**:token 曾出现在对话中,建议到 PandaScore Dashboard 重置后更新 `server/config.mjs`。
+1. **点击穿透**:当前悬浮窗可拖拽但会挡住下方;需要时开启 `set_ignore_cursor_events` 穿透模式。
+2. **开机自启/托盘**:后续加 Tauri autostart 插件 + 托盘菜单。
+3. **token 安全**:token 曾出现在对话中,建议到 PandaScore Dashboard 重置后更新 `server/config.mjs`。
+4. HLTV 抓取依赖反爬绕过,若 HLTV 增强防护可能失效;届时降级为仅显示系列比分。
