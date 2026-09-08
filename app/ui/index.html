@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; connect-src http://localhost:17873 http://127.0.0.1:17873; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'" />
+  <title>CS2 Live Overlay</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="card">
+    <!-- 顶部:可拖拽区域 -->
+    <header class="bar">
+      <div class="brand">
+        <span class="dot" id="statusDot"></span>
+        <span class="title">CS2 T1 LIVE</span>
+      </div>
+      <span class="updated" id="updatedAt"></span>
+      <div class="win-actions">
+        <button id="btnMin" class="win-btn" title="最小化">─</button>
+        <button id="btnClose" class="win-btn close" title="关闭">✕</button>
+      </div>
+    </header>
+
+    <!-- 主视图 -->
+    <main id="view" class="view"></main>
+
+    <!-- 底部面板切换 -->
+    <footer class="tabs">
+      <button class="tab active" data-view="live">比赛</button>
+      <button class="tab" data-view="schedule">赛程</button>
+      <button class="tab" data-view="streams">直播</button>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

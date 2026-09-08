@@ -1,0 +1,19 @@
+# Rust/Tauri 编译产物
+app/src-tauri/target/
+
+# npm 依赖
+app/node_modules/
+
+# 个人 API token(绝不入库)
+server/config.mjs
+
+# 图标源(可用 tools/gen_icon.py 重新生成)
+app/src-tauri/app-icon.png
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 移动端图标(纯 Windows 项目,不需要)
+app/src-tauri/icons/android/
+app/src-tauri/icons/ios/
