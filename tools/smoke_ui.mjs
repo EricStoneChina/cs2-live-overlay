@@ -1,12 +1,22 @@
-// UI 渲染冒烟测试:用真实数据服务的数据,执行 app.js 渲染逻辑
-// 运行: node tools/smoke_ui.mjs  (需数据服务在 17873 端口运行)
+// UI 渲染冒烟测试:默认用静态夹具(离线、确定性)执行 app.js 渲染逻辑;
+// 加 --live 参数则从本机数据服务(17873)拉取真实数据。
+// 运行: node tools/smoke_ui.mjs [--live]
 import { readFileSync } from "node:fs";
 
+const useLive = process.argv.includes("--live");
 const code = readFileSync(new URL("../app/ui/app.js", import.meta.url), "utf8");
 
-// 从数据服务拉真实数据
-const resp = await fetch("http://localhost:17873/api/overview");
-const data = await resp.json();
+// 优先用静态夹具,避免测试依赖在线数据服务 / PandaScore 状态
+let data;
+if (useLive) {
+  const resp = await fetch("http://localhost:17873/api/overview");
+  if (!resp.ok) throw new Error(`数据服务不可用: HTTP ${resp.status}`);
+  data = await resp.json();
+  console.log("使用本机数据服务真实数据(--live)");
+} else {
+  data = JSON.parse(readFileSync(new URL("./fixtures/overview.json", import.meta.url), "utf8"));
+  console.log("使用静态夹具 fixtures/overview.json(离线模式)");
+}
 
 const mockEl = {
   className: "",

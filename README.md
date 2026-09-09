@@ -81,8 +81,9 @@ cd app && npm install && npx tauri dev
 - **HLTV 小分**:数据服务每 60s 用 Playwright 抓一次 HLTV;无进行中 T1 比赛时不启动浏览器,零额外开销。
 - `server/hltv/probe*.mjs` 为开发调试探针,运行功能不依赖它们。
 
-> 注:`app/src-tauri/src/lib.rs` 的自启动钩子当前硬编码了本机数据服务路径
-> (`D:/GitHub/cs2-live-overlay/server/server.mjs`),换机器需同步修改。
+> 注:悬浮窗启动时会自动拉起数据服务 `server.mjs`。脚本路径按仓库目录布局相对定位
+> (`app/src-tauri` → `../../server/server.mjs`,编译期常量),也可用环境变量
+> `CS2L_SERVER_PATH` 覆盖;`PLAYWRIGHT_BROWSERS_PATH` 由子进程继承当前环境变量,不再硬编码。
 
 ## 环境搭建记录(2026-09-08)
 
