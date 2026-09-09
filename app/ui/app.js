@@ -195,9 +195,8 @@ function renderSchedule() {
 // ---------- 渲染:设置 ----------
 function renderSettings() {
   return `
-  ${state.lastError ? `<div class="set-item"><div class="set-note" style="color:#e05555">⚠️ 数据服务异常:${escapeHtml(state.lastError)}</div></div>` : ""}
   <div class="set-item">
-    <label for="opacity">窗口不透明度</label>
+    <label>窗口不透明度</label>
     <div class="set-row">
       <input type="range" id="opacity" min="40" max="100" value="${settings.opacity}" />
       <span id="opacityVal" class="set-val">${settings.opacity}%</span>
@@ -253,11 +252,9 @@ function render() {
 }
 
 // ---------- 状态与轮询 ----------
-function setOnline(ok, error) {
+function setOnline(ok) {
   const dot = $("#statusDot");
   dot.className = "dot " + (ok ? "on" : "off");
-  // 状态点悬停提示:无调试器时也能看到非致命错误(如网络/API 失败)
-  dot.title = error ? `数据服务异常:${error}` : ok ? "数据服务正常" : "数据服务离线";
 }
 
 async function refresh() {
@@ -269,12 +266,12 @@ async function refresh() {
     state.upcoming = data.upcoming || [];
     state.updatedAt = data.updatedAt;
     state.lastError = data.lastError;
-    setOnline(true, state.lastError);
+    setOnline(true);
     $("#updatedAt").textContent = fmtTime(state.updatedAt);
   } catch (e) {
-    state.lastError = String(e.message || e);
-    setOnline(false, state.lastError);
+    setOnline(false);
     $("#updatedAt").textContent = "离线";
+    state.lastError = String(e.message || e);
   }
   render();
 }

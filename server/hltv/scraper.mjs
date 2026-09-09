@@ -6,29 +6,19 @@
 
 import { chromium } from "playwright";
 
-// 基础 UA 前缀;每次新建 context 用 pickUA() 随机 Chrome 小版本,降低静态 UA 指纹被聚合识别
-const UA_PREFIX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)";
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 const BASE = "https://www.hltv.org";
 const CF_WAIT = 10000;
 
-function pickUA() {
-  const major = 124 + Math.floor(Math.random() * 4); // 124–127
-  const build = `${major}.0.${Math.floor(Math.random() * 3000)}.${Math.floor(Math.random() * 200)}`;
-  return `${UA_PREFIX} Chrome/${build} Safari/537.36`;
-}
-
 /** 启动浏览器;调用方负责 close */
 async function launch() {
-  return chromium.launch({
+  const browser = await chromium.launch({
     headless: true,
     args: ["--disable-blink-features=AutomationControlled"],
   });
-}
-
-/** 为一次抓取新建独立 context+page(独立 UA/缓存),显式关闭以尽早回收资源 */
-async function newPage(browser) {
-  const ctx = await browser.newContext({ userAgent: pickUA(), locale: "en-US" });
-  return { ctx, page: await ctx.newPage() };
+  const ctx = await browser.newContext({ userAgent: UA, locale: "en-US" });
+  return { browser, page: await ctx.newPage() };
 }
 
 /**
@@ -36,13 +26,11 @@ async function newPage(browser) {
  * 注:列表页的回合比分为 WebSocket 异步推送,时序不稳,统一从详情页拿。
  */
 export async function scrapeHltvList() {
-  const browser = await launch();
+  const { browser, page } = await launch();
   try {
-    const { ctx, page } = await newPage(browser);
-    try {
-      await page.goto(`${BASE}/matches`, { waitUntil: "domcontentloaded", timeout: 45000 });
-      await page.waitForTimeout(CF_WAIT);
-      return await page.evaluate(() => {
+    await page.goto(`${BASE}/matches`, { waitUntil: "domcontentloaded", timeout: 45000 });
+    await page.waitForTimeout(CF_WAIT);
+    return await page.evaluate(() => {
       const out = [];
       for (const wrap of document.querySelectorAll(".live-match-container")) {
         const a = wrap.querySelector("a[href*='/matches/']");
@@ -57,9 +45,6 @@ export async function scrapeHltvList() {
       }
       return out;
     });
-    } finally {
-      await ctx.close();
-    }
   } finally {
     await browser.close();
   }
@@ -70,12 +55,10 @@ export async function scrapeHltvList() {
  * @param {Array<string>} hrefs 形如 ["/matches/2397600/parivision-vs-tyloo-..."]
  */
 export async function scrapeHltvMatches(hrefs) {
-  const browser = await launch();
+  const { browser, page } = await launch();
   const results = [];
   try {
     for (const href of hrefs) {
-      // 每场新建独立 context+page:避免复用同一页面状态触发 Cloudflare 关联封禁
-      const { ctx, page } = await newPage(browser);
       try {
         await page.goto(BASE + href, { waitUntil: "domcontentloaded", timeout: 45000 });
         // 显式等比分/地图元素出现(等待 Cloudflare 二次质询与异步渲染)
@@ -114,8 +97,6 @@ export async function scrapeHltvMatches(hrefs) {
         });
       } catch (e) {
         results.push({ href, detail: null, error: String(e.message) });
-      } finally {
-        await ctx.close();
       }
     }
     return results;

@@ -16,23 +16,8 @@ import http from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import config from "./config.mjs";
 import { scrapeHltvList, scrapeHltvMatches, normalizeName } from "./hltv/scraper.mjs";
-
-// 配置:config.mjs 由用户从 config.example.mjs 复制而来(含个人 token,不入库)。
-// 缺失或加载失败时给出友好提示,而非直接崩溃。
-let config;
-try {
-  config = (await import("./config.mjs")).default;
-} catch (err) {
-  if (err?.code === "ERR_MODULE_NOT_FOUND") {
-    console.error("❌ 未找到 server/config.mjs。");
-    console.error("   请执行: cp server/config.example.mjs server/config.mjs");
-    console.error("   然后编辑 server/config.mjs 填入你的 PandaScore token 后重新运行。");
-  } else {
-    console.error("❌ server/config.mjs 加载失败:", err?.message || err);
-  }
-  process.exit(1);
-}
 
 // 静态 UI 目录(悬浮窗前端),由同一进程一并提供,省一个常驻进程
 const UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../app/ui");
@@ -279,8 +264,7 @@ function serveStatic(res, url) {
   let p = decodeURIComponent(url.pathname);
   if (p === "/") p = "/index.html";
   const file = path.join(UI_ROOT, p);
-  // 用 UI_ROOT + path.sep 判断,避免同名兄弟目录(如 /app/ui-secrets)被误判为 UI 子路径
-  if (!file.startsWith(UI_ROOT + path.sep) || !existsSync(file)) return false;
+  if (!file.startsWith(UI_ROOT) || !existsSync(file)) return false;
   res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream", "Cache-Control": "no-cache" });
   res.end(readFileSync(file));
   return true;
@@ -327,4 +311,4 @@ poll();
 setInterval(poll, config.pollIntervalMs);
 
 hltvPoll();
-setInterval(hltvPoll, config.hltvIntervalMs || 60_000);
+setInterval(hltvPoll, config.hltvIntervalMs);
