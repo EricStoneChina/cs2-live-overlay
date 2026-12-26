@@ -60,10 +60,10 @@ function normalizeMatch(m) {
   // 系列比分按 team_id 对齐到 opponents 顺序(不依赖 results 数组顺序,避免左右显示反)
   const scoreById = new Map((m.results || []).map((r) => [r.team_id, r.score]));
   const seriesScore = opps.map((o) => (scoreById.has(o.opponent?.id) ? scoreById.get(o.opponent.id) : null));
-  const maps = (m.games || []).map((g) => ({
-    position: g.position,
+  const maps = (m.games || []).map((g, i) => ({
+    position: g.position ?? i + 1,
     status: g.status, // not_started | running | finished
-    winnerId: g.winner?.id ?? null,
+    winnerId: g.winner?.id ?? g.winner_id ?? null,
   }));
   const streams = (m.streams_list || [])
     .filter((s) => s.main)
@@ -82,6 +82,7 @@ function normalizeMatch(m) {
     streams,
     beginAt: m.begin_at ?? null,
     status: m.status,
+    winnerId: m.winner?.id ?? m.winner_id ?? null,
   };
 }
 
@@ -134,16 +135,17 @@ async function poll() {
 
 // ---------------- HLTV 小分增强 ----------------
 
-// 队伍名匹配:pandascore 队伍 vs hltv 队伍(归一化后精确或包含)
+// 返回 Panda 左队在 HLTV 中的位置。空名、重复名或两种排列都可能时不合并。
 function teamPairMatch(pTeams, hTeams) {
-  if (pTeams.length < 2 || hTeams.length < 2) return false;
-  const eq = (a, b) => a === b;
-  const sub = (a, b) => a && b && a.length >= 5 && b.length >= 5 && (a.includes(b) || b.includes(a));
-  const ok = (x, y) => eq(x, y) || sub(x, y);
-  return (
-    (ok(pTeams[0], hTeams[0]) && ok(pTeams[1], hTeams[1])) ||
-    (ok(pTeams[0], hTeams[1]) && ok(pTeams[1], hTeams[0]))
-  );
+  const [a, b] = pTeams;
+  const [x, y] = hTeams;
+  if (!a || !b || !x || !y || a === b || x === y) return null;
+  if (a === x && b === y) return 0;
+  if (a === y && b === x) return 1;
+  const ok = (u, v) => u === v || (u.length >= 5 && v.length >= 5 && (u.includes(v) || v.includes(u)));
+  const direct = ok(a, x) && ok(b, y);
+  const reverse = ok(a, y) && ok(b, x);
+  return direct === reverse ? null : reverse ? 1 : 0;
 }
 
 // 解析 "17 - Inferno" → { round: 17, map: "Inferno" }
@@ -153,17 +155,16 @@ function parseRound(roundText) {
   return m ? { round: Number(m[1]), map: m[2].trim() } : null;
 }
 
-// 判断一张图是否"仍在进行":双方比分都未达 MR12 决胜线(<13)即未结束。
-// scoreboard 无回合数据时,用它从 mapholder 里挑出进行中的图。
-function findLiveMap(maps) {
-  for (const x of maps || []) {
-    const ln = x?.left?.match(/(\d+)/)?.[1];
-    const rn = x?.right?.match(/(\d+)/)?.[1];
-    if (ln != null && rn != null && Number(ln) < 13 && Number(rn) < 13) {
-      return { name: x.name, score: [Number(ln), Number(rn)] };
-    }
-  }
-  return null;
+// MR12 常规赛先到 13 分，12 平后每轮 MR3 加时的目标为 16、19、22…
+function mapFinished([a, b]) {
+  const low = Math.min(a, b);
+  const target = low < 12 ? 13 : 16 + 3 * Math.floor((low - 12) / 3);
+  return Math.max(a, b) === target;
+}
+
+function mapScore(map) {
+  const nums = [map.left, map.right].map((v) => String(v ?? "").match(/\b\d+\b/)?.[0]);
+  return nums.every((n) => n != null) ? nums.map(Number) : null;
 }
 
 let hltvBusy = false;
@@ -180,7 +181,7 @@ async function hltvPoll() {
     const wanted = [];
     for (const m of state.running) {
       const pTeams = m.teams.map((t) => normalizeName(t.name));
-      const hit = list.find((l) => teamPairMatch(pTeams, (l.names || []).map(normalizeName)));
+      const hit = list.find((l) => teamPairMatch(pTeams, (l.names || []).map(normalizeName)) !== null);
       if (hit) wanted.push(hit);
     }
     const hrefs = [...new Set(wanted.map((w) => w.href))];
@@ -211,40 +212,32 @@ function attachHltv(m) {
   const pTeams = m.teams.map((t) => normalizeName(t.name));
   for (const d of Object.values(state.hltv.details)) {
     const hTeams = (d.teams || []).map(normalizeName);
-    if (!teamPairMatch(pTeams, hTeams)) continue;
+    const left = teamPairMatch(pTeams, hTeams);
+    if (left === null) continue;
     const dt = d.detail;
-    // 进行中的地图以 scoreboard 回合为准(round 含回合数+地图名)。
-    // round 为 null/无数字 → 处于场间或已结束,不标记进行中图,避免误闪烁上一图比分。
     const rp = parseRound(dt?.round);
-    let currentMap = rp?.map ?? null;
-    let score = null;
-    if (currentMap) {
-      const cm = (dt?.maps || []).find((x) => x.name === currentMap);
-      const ln = cm?.left?.match(/(\d+)/)?.[1];
-      const rn = cm?.right?.match(/(\d+)/)?.[1];
-      if (ln != null && rn != null) {
-        score = [Number(ln), Number(rn)];
-      } else if (dt?.ct != null && dt?.ct !== "") {
-        // mapholder 无比分但 scoreboard 有实时回合 → 用 scoreboard(CT:T)
-        score = [Number(dt.ct), Number(dt.ts)];
-      }
-    } else {
-      // scoreboard 无回合数据 → 从 mapholder 推断进行中的图(比分未达决胜线)
-      const live = findLiveMap(dt?.maps);
-      if (live) {
-        currentMap = live.name;
-        score = live.score;
-      } else if (dt?.ct != null && dt?.ct !== "") {
-        score = [Number(dt.ct), Number(dt.ts)];
-      }
-    }
+    // mapholder 的左右列跟随队伍；ct/ts 跟随阵营，换边后无法据此定位队伍。
+    const maps = (dt?.maps || []).map((x, i) => {
+      const columns = [x.left, x.right];
+      const map = { name: x.name, left: columns[left], right: columns[1 - left] };
+      const score = mapScore(map);
+      const game = m.maps?.find((g) => g.position === i + 1);
+      const finished = game?.status === "finished" || (score && mapFinished(score));
+      const active = rp ? normalizeName(x.name) === normalizeName(rp.map)
+        : game?.status === "running" || (score && score[0] + score[1] > 0);
+      map.status = finished ? "finished" : active ? "running" : "not_started";
+      return map;
+    });
+    const live = maps.find((x) => x.status === "running");
+    const unknownMap = rp && !maps.some((x) => normalizeName(x.name) === normalizeName(rp.map));
+    const currentMap = live?.name || (unknownMap ? rp.map : null);
     return {
       ...m,
       hltv: {
         currentMap,
-        round: rp?.round ?? null,
-        score,
-        maps: (dt?.maps || []).map((x) => ({ name: x.name, left: x.left, right: x.right })),
+        round: currentMap ? rp?.round ?? null : null,
+        score: live ? mapScore(live) : null,
+        maps,
         updatedAt: state.hltv.updatedAt,
       },
     };

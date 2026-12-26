@@ -40,13 +40,13 @@ function empty(emoji, text) {
 // BO 决胜所需胜场:Bo3→2,Bo5→3
 function seriesNeeded(format) {
   const n = parseInt(String(format).replace(/\D/g, ""), 10);
-  return n ? Math.ceil(n / 2) : 2;
+  return n ? Math.floor(n / 2) + 1 : Infinity;
 }
 
 // ---------- 渲染:主比赛 ----------
-function mapHtml(m, idx) {
+function mapHtml(m, idx, seriesDone) {
   const n = CN_NUM[idx] ?? idx + 1;
-  if (m.status === "running") return `<div class="mapchip live">图${n}·进行中</div>`;
+  if (!seriesDone && m.status === "running") return `<div class="mapchip live">图${n}·进行中</div>`;
   if (m.status === "finished") return `<div class="mapchip win">图${n}·结束</div>`;
   return `<div class="mapchip">图${n}</div>`;
 }
@@ -63,59 +63,74 @@ function teamHtml(t) {
 function mapsFromHltv(maps, currentMap) {
   return maps
     .map((x) => {
-      const ln = x.left?.match(/(\d+)/)?.[1];
-      const rn = x.right?.match(/(\d+)/)?.[1];
-      const has = ln != null && rn != null;
-      const live = has && x.name === currentMap; // 只在真正进行中的图高亮
-      if (live) return `<div class="mapchip live">${escapeHtml(x.name)} ${ln}:${rn}</div>`;
-      if (has) return `<div class="mapchip win">${escapeHtml(x.name)} ${ln}:${rn}</div>`;
+      const score = mapScore(x);
+      const suffix = score ? ` ${score[0]}:${score[1]}` : "";
+      if (currentMap && x.name === currentMap) return `<div class="mapchip live">${escapeHtml(x.name)}${suffix}</div>`;
+      if (x.status === "finished" || (!x.status && score)) return `<div class="mapchip win">${escapeHtml(x.name)}${suffix}</div>`;
       return `<div class="mapchip">${escapeHtml(x.name)}</div>`;
     })
     .join("");
 }
 
-// 已打完的地图数(有比分的地图)
-function finishedMaps(maps) {
-  return (maps || []).filter((x) => /\d/.test(x.left || "") && /\d/.test(x.right || "")).length;
+function mapScore(x) {
+  const nums = [x.left, x.right].map((v) => String(v ?? "").match(/\b\d+\b/)?.[0]);
+  return nums.every((n) => n != null) ? nums.map(Number) : null;
 }
-// 下一张未开始的地图名
-function nextMapName(maps) {
-  const m = (maps || []).find((x) => !/\d/.test(x.left || "") || !/\d/.test(x.right || ""));
-  return m?.name || null;
+
+// 同一图只数一次。优先采用官方胜者，缺少时才用已按队伍排序的完赛小分。
+function seriesWins(m) {
+  const wins = [0, 0];
+  const decided = new Set();
+  for (const [index, game] of (m.maps || []).entries()) {
+    if (game.status !== "finished" || game.winnerId == null) continue;
+    const side = m.teams.findIndex((t) => t.id === game.winnerId);
+    const position = game.position ?? index + 1;
+    if (side < 0 || decided.has(position)) continue;
+    wins[side]++;
+    decided.add(position);
+  }
+  (m.hltv?.maps || []).forEach((map, i) => {
+    if (decided.has(i + 1) || map.name === m.hltv.currentMap) return;
+    if (map.status && map.status !== "finished") return;
+    const score = mapScore(map);
+    if (score && score[0] !== score[1]) wins[score[0] > score[1] ? 0 : 1]++;
+  });
+  // 不将两种来源的胜场相加。官方总分可能早于逐图结果，也可能稍滞后。
+  const reported = m.seriesScore || [];
+  const total = Number(reported[0] ?? 0) + Number(reported[1] ?? 0);
+  return wins[0] + wins[1] > total && wins.every((n, i) => n >= (reported[i] ?? 0))
+    ? wins : reported;
 }
 
 function matchCard(m) {
   const [a, b] = m.teams;
   const hltv = m.hltv;
 
-  // 小分行:进行中 / 场间 / 已结束 三态
+  const wins = seriesWins(m);
+  const done = m.status === "finished" || (m.winnerId != null && m.teams.some((t) => t.id === m.winnerId))
+    || wins.some((n) => n >= seriesNeeded(m.format));
+  const running = m.maps?.find((x) => x.status === "running" && hltv?.maps?.[x.position - 1]?.status !== "finished");
+  const pos = running?.position;
+  const currentMap = hltv?.currentMap || (pos && (hltv?.maps?.[pos - 1]?.name || `第${CN_NUM[pos - 1] ?? pos}图`));
   let statusHtml = "";
-  if (hltv) {
-    if (hltv.currentMap && hltv.score) {
-      statusHtml = `<div class="live-score">
-        <span class="map">🔥 ${escapeHtml(hltv.currentMap)}</span>
-        <b>${hltv.score[0]}</b> : <b>${hltv.score[1]}</b>${hltv.round ? `<span class="r">R${hltv.round}</span>` : ""}
-      </div>`;
-    } else if (finishedMaps(hltv.maps) >= seriesNeeded(m.format)) {
-      statusHtml = `<div class="live-score done">🏁 比赛结束</div>`;
-    } else {
-      // 图间/刚开局:尽量定位到具体是第几图(用 Panda 的进行中位置)
-      const pRunning = (m.maps || []).find((x) => x.status === "running");
-      const pos = pRunning?.position;
-      let label;
-      if (pos && hltv.maps?.length >= pos && hltv.maps[pos - 1]?.name) {
-        label = `第${CN_NUM[pos - 1] ?? pos}图 ${hltv.maps[pos - 1].name}`;
-      } else {
-        const next = nextMapName(hltv.maps);
-        label = next ? `下一图 ${next}` : pos ? `第${CN_NUM[pos - 1] ?? pos}图` : "图间休息";
-      }
-      statusHtml = `<div class="live-score between">🔁 ${escapeHtml(label)} 准备中</div>`;
-    }
+  if (done) {
+    statusHtml = `<div class="live-score done">🏁 比赛结束</div>`;
+  } else if (currentMap) {
+    const score = hltv?.currentMap && hltv.score;
+    const overtime = hltv?.round > 24 || (score && Math.min(...score) >= 12);
+    statusHtml = `<div class="live-score">
+      <span class="map">🔥 ${escapeHtml(currentMap)} · ${overtime ? "加时" : "进行中"}</span>
+      ${score ? `<b>${score[0]}</b> : <b>${score[1]}</b>` : ""}${hltv?.round ? `<span class="r">R${hltv.round}</span>` : ""}
+    </div>`;
+  } else if (hltv || wins.some((n) => n > 0)) {
+    const next = hltv?.maps?.find((x) => x.status === "not_started" || (!x.status && !mapScore(x)));
+    const label = wins.some((n) => n > 0) ? "图间休息" : "准备中";
+    statusHtml = `<div class="live-score between">🔁 ${label}${next?.name ? ` · 下一图 ${escapeHtml(next.name)}` : ""}</div>`;
   }
 
   const mapsHtml = hltv?.maps?.length
-    ? mapsFromHltv(hltv.maps, hltv.currentMap)
-    : m.maps.map(mapHtml).join("");
+    ? mapsFromHltv(hltv.maps, done ? null : currentMap)
+    : (m.maps || []).map((map, i) => mapHtml(map, i, done)).join("");
 
   return `
   <div class="match">
@@ -127,9 +142,9 @@ function matchCard(m) {
     <div class="scoreboard">
       <div class="team">${teamHtml(a)}</div>
       <div class="score">
-        <span class="s">${m.seriesScore[0] ?? "-"}</span>
+        <span class="s">${wins[0] ?? "-"}</span>
         <span class="colon">:</span>
-        <span class="s">${m.seriesScore[1] ?? "-"}</span>
+        <span class="s">${wins[1] ?? "-"}</span>
       </div>
       <div class="team right">${teamHtml(b)}</div>
     </div>
